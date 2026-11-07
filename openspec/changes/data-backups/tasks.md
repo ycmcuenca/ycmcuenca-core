@@ -11,11 +11,11 @@
 
 Check: `set -a && . ./.env && set +a && docker compose up -d --wait postgres && bun run db:prepare && bun run --cwd packages/db test:integration src/privileges.integration.test.ts && bun run --cwd packages/db check`
 
-- [ ] 2.1 In the Sprint 3 section of `docs/ROADMAP.md`, add a status table like Sprint 2's with a `data-backups` row set to `proposed`, keep `contact-inbox` and `media-uploads` as candidates, and list the order as `data-backups`, `contact-inbox`, `media-uploads`.
-- [ ] 2.2 Add `backupRole = "cms_backup"` in `packages/db/scripts/runtime-role.ts`, and an idempotent `ensureBackupRole` next to `ensureRuntimeRole` in `packages/db/scripts/ensure-runtime-role.ts`, creating the role `NOLOGIN` and granting it to the current user. Call it from `applyMigrations` in `packages/db/scripts/migrate.ts` before `migrate()`.
-- [ ] 2.3 Add custom migration `packages/db/migrations/0003_backup-grants.sql` with its `meta/_journal.json` entry, with the grants and default privileges in design D1. Its journal `when` must exceed `1793961242135`, or existing databases skip it.
-- [ ] 2.4 Make the role a parameter of `collectGrantedRights` and `checkPrivileges` in `packages/db/scripts/check-privileges.ts`. Add the backup role's expected set from the catalog (design D2), and check both roles from `applyMigrations`.
-- [ ] 2.5 Extend `packages/db/src/privileges.integration.test.ts`: the backup role can read every table, cannot write or create, reads a table created after the migration, and the check reports an extra write right and a missing read right by name.
+- [x] 2.1 In the Sprint 3 section of `docs/ROADMAP.md`, add a status table like Sprint 2's with a `data-backups` row set to `proposed`, keep `contact-inbox` and `media-uploads` as candidates, and list the order as `data-backups`, `contact-inbox`, `media-uploads`.
+- [x] 2.2 Add `backupRole = "cms_backup"` in `packages/db/scripts/runtime-role.ts`, and an idempotent `ensureBackupRole` next to `ensureRuntimeRole` in `packages/db/scripts/ensure-runtime-role.ts`, creating the role `NOLOGIN` and granting it to the current user. Call it from `applyMigrations` in `packages/db/scripts/migrate.ts` before `migrate()`.
+- [x] 2.3 Add custom migration `packages/db/migrations/0003_backup-grants.sql` with its `meta/_journal.json` entry, with the grants and default privileges in design D1. Its journal `when` must exceed `1793961242135`, or existing databases skip it.
+- [x] 2.4 Make the role a parameter of `collectGrantedRights` and `checkPrivileges` in `packages/db/scripts/check-privileges.ts`. Add the backup role's expected set from the catalog (design D2), and check both roles from `applyMigrations`.
+- [x] 2.5 Extend `packages/db/src/privileges.integration.test.ts`: the backup role can read every table, cannot write or create, reads a table created after the migration, and the check reports an extra write right and a missing read right by name.
 
 ## 3. Export and backup commands
 

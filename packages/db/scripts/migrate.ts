@@ -1,14 +1,15 @@
 // The one migration entry point (design D4), used locally, in CI and by the
 // deploy before `wrangler deploy`. It runs as the migrator (DATABASE_URL):
-// ensure the runtime role, apply the pending migrations, then check the
-// runtime privileges, so drift stops a deploy before anything is uploaded.
+// ensure both roles, apply the pending migrations, then check the runtime and
+// backup privileges, so drift stops a deploy before anything is uploaded.
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { fileURLToPath } from "node:url";
 import { Client } from "pg";
 import { checkPrivileges } from "./check-privileges.ts";
-import { ensureRuntimeRole } from "./ensure-runtime-role.ts";
+import { ensureBackupRole, ensureRuntimeRole } from "./ensure-runtime-role.ts";
 import { isMain, requireEnvironment } from "./main.ts";
+import { backupRole, runtimeRole } from "./runtime-role.ts";
 
 const migrationsFolder = fileURLToPath(
   new URL("../migrations", import.meta.url),
@@ -21,7 +22,7 @@ export interface MigrationOptions {
 }
 
 /**
- * Applies every pending migration and verifies the runtime rights (D4). The
+ * Applies every pending migration and verifies both roles' rights (D4). The
  * runtime password arrives as an argument, never from the environment, so the
  * production entry point cannot seed it from a developer's `.env` (D3).
  */
@@ -30,9 +31,12 @@ export async function applyMigrations(
   { runtimePassword }: MigrationOptions,
 ): Promise<void> {
   await ensureRuntimeRole(client, runtimePassword);
+  await ensureBackupRole(client);
   await migrate(drizzle({ client }), { migrationsFolder });
-  if (!(await checkPrivileges(client))) {
-    throw new Error("The runtime privileges differ from the expected set.");
+  for (const role of [runtimeRole, backupRole]) {
+    if (!(await checkPrivileges(client, console.log, role))) {
+      throw new Error(`The ${role} privileges differ from the expected set.`);
+    }
   }
 }
 

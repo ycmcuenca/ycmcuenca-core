@@ -1,14 +1,14 @@
-// Checks the runtime role's rights against the expected least-privilege set
-// (design D3). It reads the catalog instead of asking a fixed list of
-// questions: every table, column, sequence, schema and database right the role
-// — or PUBLIC — holds is compared with an allow-list, so a grant made by hand,
-// including a column-level one, is named and fails the check. The deploy runs
-// it before uploading `admin` (deployment spec).
+// Checks a role's rights against its expected least-privilege set (design D2,
+// D3). It reads the catalog instead of asking a fixed list of questions: every
+// table, column, sequence, schema and database right the role — or PUBLIC —
+// holds is compared with an allow-list, so a grant made by hand, including a
+// column-level one, is named and fails the check. The deploy runs it before
+// uploading `admin` (deployment spec).
 import { Client } from "pg";
 import { isMain, requireEnvironment } from "./main.ts";
-import { runtimeRole } from "./runtime-role.ts";
+import { backupRole, runtimeRole } from "./runtime-role.ts";
 
-/** One right the runtime role must (or must not) hold. */
+/** One right a role must (or must not) hold. */
 interface Right {
   readonly name: string;
   readonly expected: boolean;
@@ -72,11 +72,14 @@ const defaultAclObjectNames: Readonly<Record<string, string>> = {
   n: "schemas",
 };
 
+/** The schemas a backup reads: the app's data and the migrator's journal. */
+const backupSchemas: ReadonlyArray<string> = ["public", "drizzle"];
+
 /**
  * The only rights the running app needs: `USAGE` on `public`, read and write
  * on entries (a slug move is an UPDATE), and read and append on revisions.
  */
-function requiredRights(database: string): ReadonlySet<string> {
+function runtimeRequiredRights(database: string): ReadonlySet<string> {
   return new Set([
     "USAGE on schema public",
     "SELECT on table public.entries",
@@ -89,10 +92,71 @@ function requiredRights(database: string): ReadonlySet<string> {
 }
 
 /**
+ * The rights the backup role needs, read from the catalog so a table that a
+ * later migration adds is required as soon as it exists (design D1, D2). The
+ * two default-privilege rights are what make the role hold that new table, so
+ * they are required too.
+ */
+async function backupRequiredRights(
+  client: Client,
+  database: string,
+): Promise<ReadonlySet<string>> {
+  const rights = new Set<string>([
+    ...backupSchemas.map((schema) => `USAGE on schema ${schema}`),
+    "SELECT by default on tables in public",
+    "SELECT by default on sequences in public",
+    `CONNECT on database ${database}`,
+  ]);
+  for (const readable of await readableObjects(client)) {
+    rights.add(readable);
+  }
+  return rights;
+}
+
+interface ReadableObjectRow {
+  readonly schema_name: string;
+  readonly relation_name: string;
+  readonly relation_kind: string;
+}
+
+/** Every table and sequence a dump of the app's schemas reads (design D1). */
+async function readableObjects(client: Client): Promise<string[]> {
+  const { rows } = await client.query<ReadableObjectRow>(
+    `SELECT n.nspname AS schema_name,
+            c.relname AS relation_name,
+            c.relkind AS relation_kind
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname::text = ANY ($1::text[])
+        AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')`,
+    [backupSchemas],
+  );
+  return rows.map((row) => {
+    const kind = row.relation_kind === "S" ? "sequence" : "table";
+    return `SELECT on ${kind} ${row.schema_name}.${row.relation_name}`;
+  });
+}
+
+/** The rights `role` must hold, chosen by which role it is (design D2). */
+async function requiredRights(
+  client: Client,
+  database: string,
+  role: string,
+): Promise<ReadonlySet<string>> {
+  if (role === runtimeRole) {
+    return runtimeRequiredRights(database);
+  }
+  if (role === backupRole) {
+    return backupRequiredRights(client, database);
+  }
+  throw new Error(`No expected rights are defined for the ${role} role.`);
+}
+
+/**
  * Rights that are allowed on top of the required ones. Postgres gives every
- * role `CONNECT` and `TEMPORARY` through PUBLIC; the app needs `CONNECT`, and
- * temporary tables live outside the persistent schema, so design D2 accepts
- * `TEMPORARY` rather than calling it drift.
+ * role `CONNECT` and `TEMPORARY` through PUBLIC; both roles need `CONNECT`,
+ * and temporary tables live outside the persistent schema, so design D2
+ * accepts `TEMPORARY` rather than calling it drift.
  */
 function allowedRights(
   database: string,
@@ -105,16 +169,17 @@ function allowedRights(
  * Reports every right the role holds within the allow-list, every required
  * right it lacks, and every granted right outside the allow-list; returns
  * whether all of them match. `log` defaults to the console; tests pass a
- * collector.
+ * collector. `role` defaults to the runtime role.
  */
 export async function checkPrivileges(
   client: Client,
   log: (line: string) => void = console.log,
+  role: string = runtimeRole,
 ): Promise<boolean> {
   const database = await currentDatabase(client);
-  const required = requiredRights(database);
+  const required = await requiredRights(client, database, role);
   const allowed = allowedRights(database, required);
-  const granted = await collectGrantedRights(client, database);
+  const granted = await collectGrantedRights(client, database, role);
 
   const rights: Right[] = [...allowed]
     .filter((name) => granted.has(name))
@@ -143,21 +208,22 @@ export async function checkPrivileges(
 }
 
 /**
- * Every right `cms_runtime` holds, directly or through PUBLIC, in non-system
+ * Every right `role` holds, directly or through PUBLIC, in non-system
  * objects. Table, column, sequence and schema rights come from `aclexplode`
  * over the catalog's ACL columns, so nothing has to be known in advance.
  */
 async function collectGrantedRights(
   client: Client,
   database: string,
+  role: string,
 ): Promise<Set<string>> {
   const names = [
-    ...(await schemaRights(client)),
-    ...(await relationRights(client)),
-    ...(await columnRights(client)),
-    ...(await databaseRights(client, database)),
-    ...(await roleRights(client)),
-    ...(await defaultAclRights(client)),
+    ...(await schemaRights(client, role)),
+    ...(await relationRights(client, role)),
+    ...(await columnRights(client, role)),
+    ...(await databaseRights(client, database, role)),
+    ...(await roleRights(client, role)),
+    ...(await defaultAclRights(client, role)),
   ];
   return new Set(names);
 }
@@ -173,7 +239,7 @@ async function currentDatabase(client: Client): Promise<string> {
   return name;
 }
 
-async function schemaRights(client: Client): Promise<string[]> {
+async function schemaRights(client: Client, role: string): Promise<string[]> {
   const { rows } = await client.query<SchemaRightRow>(
     `SELECT n.nspname AS schema_name,
             a.privilege_type AS privilege,
@@ -186,14 +252,14 @@ async function schemaRights(client: Client): Promise<string[]> {
       WHERE (a.grantee = 0 OR granted_role.rolname = $1)
         AND n.nspname <> 'information_schema'
         AND n.nspname NOT LIKE 'pg\\_%'`,
-    [runtimeRole],
+    [role],
   );
   return rows.map((row) =>
     aclRight(`schema ${row.schema_name}`, row.privilege, row.grantable),
   );
 }
 
-async function relationRights(client: Client): Promise<string[]> {
+async function relationRights(client: Client, role: string): Promise<string[]> {
   const { rows } = await client.query<RelationRightRow>(
     `SELECT n.nspname AS schema_name,
             c.relname AS relation_name,
@@ -216,7 +282,7 @@ async function relationRights(client: Client): Promise<string[]> {
         AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
         AND n.nspname <> 'information_schema'
         AND n.nspname NOT LIKE 'pg\\_%'`,
-    [runtimeRole],
+    [role],
   );
   return rows.map((row) => {
     const kind = row.relation_kind === "S" ? "sequence" : "table";
@@ -228,7 +294,7 @@ async function relationRights(client: Client): Promise<string[]> {
   });
 }
 
-async function columnRights(client: Client): Promise<string[]> {
+async function columnRights(client: Client, role: string): Promise<string[]> {
   const { rows } = await client.query<ColumnRightRow>(
     `SELECT n.nspname AS schema_name,
             c.relname AS relation_name,
@@ -246,7 +312,7 @@ async function columnRights(client: Client): Promise<string[]> {
         AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
         AND n.nspname <> 'information_schema'
         AND n.nspname NOT LIKE 'pg\\_%'`,
-    [runtimeRole],
+    [role],
   );
   return rows.map((row) =>
     aclRight(
@@ -264,6 +330,7 @@ async function columnRights(client: Client): Promise<string[]> {
 async function databaseRights(
   client: Client,
   database: string,
+  role: string,
 ): Promise<string[]> {
   const { rows } = await client.query<{
     connect: boolean;
@@ -271,7 +338,7 @@ async function databaseRights(
   }>(
     `SELECT has_database_privilege($1, $2, 'CONNECT') AS connect,
             has_database_privilege($1, $2, 'TEMPORARY') AS temporary`,
-    [runtimeRole, database],
+    [role, database],
   );
   const current = rows[0];
   if (current === undefined) {
@@ -290,7 +357,7 @@ async function databaseRights(
        FROM pg_database
       WHERE NOT datistemplate
         AND has_database_privilege($1, oid, 'CREATE')`,
-    [runtimeRole],
+    [role],
   );
   for (const row of createRights.rows) {
     rights.push(`CREATE on database ${row.database_name}`);
@@ -298,20 +365,20 @@ async function databaseRights(
   return rights;
 }
 
-async function roleRights(client: Client): Promise<string[]> {
+async function roleRights(client: Client, role: string): Promise<string[]> {
   const attributes = await client.query<RoleAttributesRow>(
     `SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls
        FROM pg_roles
       WHERE rolname = $1`,
-    [runtimeRole],
+    [role],
   );
   const row = attributes.rows[0];
   if (row === undefined) {
-    throw new Error(`The ${runtimeRole} role does not exist.`);
+    throw new Error(`The ${role} role does not exist.`);
   }
   const rights = roleAttributeNames
     .filter(([column]) => row[column])
-    .map(([, name]) => `${name} on role ${runtimeRole}`);
+    .map(([, name]) => `${name} on role ${role}`);
 
   const memberships = await client.query<{ role_name: string }>(
     `SELECT granted.rolname AS role_name
@@ -319,7 +386,7 @@ async function roleRights(client: Client): Promise<string[]> {
        JOIN pg_roles granted ON granted.oid = membership.roleid
        JOIN pg_roles member ON member.oid = membership.member
       WHERE member.rolname = $1`,
-    [runtimeRole],
+    [role],
   );
   for (const membership of memberships.rows) {
     rights.push(`membership in role ${membership.role_name}`);
@@ -331,7 +398,10 @@ async function roleRights(client: Client): Promise<string[]> {
  * Default privileges apply to objects created later, so a default grant is a
  * right the role holds even while no matching object exists yet.
  */
-async function defaultAclRights(client: Client): Promise<string[]> {
+async function defaultAclRights(
+  client: Client,
+  role: string,
+): Promise<string[]> {
   const { rows } = await client.query<DefaultAclRightRow>(
     `SELECT n.nspname AS schema_name,
             d.defaclobjtype AS object_type,
@@ -346,7 +416,7 @@ async function defaultAclRights(client: Client): Promise<string[]> {
           n.nspname IS NULL
           OR (n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%')
         )`,
-    [runtimeRole],
+    [role],
   );
   return rows.map((row) => {
     const objects = defaultAclObjectNames[row.object_type] ?? "objects";

@@ -142,14 +142,15 @@ and [branch-per-PR database testing](SYSTEM_DESIGN.md#branch-per-pr-database-tes
 **Goal:** entries can carry images, visitors can send a message, and the data
 survives a mistake.
 
-Candidate changes (tentative names):
+The changes are built in this order: `data-backups`, then `contact-inbox`, then
+`media-uploads`. The last two are still candidates, so their names may change
+until each one is proposed.
 
-- `media-uploads`: single-part uploads to R2 through the three-step protocol
-  (M3), derivatives from the Images binding (M4), BlurHash in the browser.
-- `contact-inbox`: the contact form into the CMS inbox, with Turnstile and rate
-  limiting (I1).
-- `data-backups`: `cms export` (I5) and the nightly backup job to private R2
-  with a restore drill (I8).
+| Change          | Status   | What it delivers                                                                                                                   |
+| --------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `data-backups`  | proposed | `cms export` (I5) and the nightly backup job to private R2 with a restore drill (I8).                                              |
+| `contact-inbox` | planned  | The contact form into the CMS inbox, with Turnstile and rate limiting (I1).                                                        |
+| `media-uploads` | planned  | Single-part uploads to R2 through the three-step protocol (M3), derivatives from the Images binding (M4), BlurHash in the browser. |
 
 **Exit criteria:** an uploaded image is served at its three widths; a contact
 message appears in the inbox and spam is rejected; a backup restores into a
