@@ -4,6 +4,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Client } from "pg";
+import { backupRole, runtimeRole } from "../scripts/runtime-role.ts";
 import * as schema from "./schema.ts";
 
 /** The handle the tests pass to the repository functions. */
@@ -53,8 +54,26 @@ export async function truncateEntries(): Promise<void> {
 export async function asRuntimeRole<T>(
   work: (database: TestDatabase) => Promise<T>,
 ): Promise<T> {
+  return asRole(runtimeRole, work);
+}
+
+/**
+ * Runs `work` as `cms_backup`, so the tests exercise exactly the rights the
+ * backup job has: it reads everything and writes nothing (design D1).
+ */
+export async function asBackupRole<T>(
+  work: (database: TestDatabase) => Promise<T>,
+): Promise<T> {
+  return asRole(backupRole, work);
+}
+
+// Both roles are assumed on a migrator connection, which is a member of each.
+async function asRole<T>(
+  role: string,
+  work: (database: TestDatabase) => Promise<T>,
+): Promise<T> {
   return withClient(async (client) => {
-    await client.query("SET ROLE cms_runtime");
+    await client.query(`SET ROLE ${role}`);
     return work(drizzle({ client, schema }));
   });
 }
