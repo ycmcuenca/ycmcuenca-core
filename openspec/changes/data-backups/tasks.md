@@ -22,11 +22,11 @@ Check: `set -a && . ./.env && set +a && docker compose up -d --wait postgres && 
 Check: `set -a && . ./.env && set +a && docker compose up -d --wait postgres && bun run db:prepare && bun run --cwd packages/db test:integration src/backup.integration.test.ts && bun run --cwd packages/db check && bun run --cwd packages/db test src/backup-manifest.test.ts`
 Depends: 2
 
-- [ ] 3.1 Add `packages/db/scripts/export.ts` (`exportTables`): find the tables in `public` from the catalog, and write one `{"table":…,"row":…}` line per row using `to_jsonb` (design D9).
-- [ ] 3.2 Add `packages/db/src/backup-manifest.ts` (`buildManifest`, `readManifest`, `compareCounts`): the manifest's type, its parser with Zod (add `zod` `4.6.7` to `packages/db/package.json`, the version `cms-core` pins), and the comparison that names a table whose count differs. Cover the comparison and a bad manifest in `packages/db/src/backup-manifest.test.ts`.
-- [ ] 3.3 Add `packages/db/scripts/backup.ts` (`createBackup`): the snapshot transaction in design D3, the export, the counts for `public` and `drizzle`, the hashes and the manifest, with the dump passed in as a function so tests can fake it.
-- [ ] 3.4 Add `packages/db/scripts/postgres-client.ts` (`runDump`, `runRestore`): the `docker compose run` calls in design D4, with `pg_restore --no-owner --no-privileges --clean --if-exists --exit-on-error`. An error names the step and never includes the URL.
-- [ ] 3.5 Add `packages/db/src/backup.integration.test.ts`: one line per row, a revision with an unknown `schema_v` exports unchanged, a row inserted during the fake dump is absent from the export and the counts, and a failing dump leaves no manifest.
+- [x] 3.1 Add `packages/db/scripts/export.ts` (`exportTables`): find the tables in `public` from the catalog, and write one `{"table":…,"row":…}` line per row using `to_jsonb` (design D9).
+- [x] 3.2 Add `packages/db/src/backup-manifest.ts` (`buildManifest`, `readManifest`, `compareCounts`): the manifest's type, its parser with Zod (add `zod` `4.6.7` to `packages/db/package.json`, the version `cms-core` pins), and the comparison that names a table whose count differs. Cover the comparison and a bad manifest in `packages/db/src/backup-manifest.test.ts`.
+- [x] 3.3 Add `packages/db/scripts/backup.ts` (`createBackup`): the snapshot transaction in design D3, the export, the counts for `public` and `drizzle`, the hashes and the manifest, with the dump passed in as a function so tests can fake it.
+- [x] 3.4 Add `packages/db/scripts/postgres-client.ts` (`runDump`, `runRestore`): the `docker compose run` calls in design D4, with `pg_restore --no-owner --no-privileges --clean --if-exists --exit-on-error`. An error names the step and never includes the URL.
+- [x] 3.5 Add `packages/db/src/backup.integration.test.ts`: one line per row, a revision with an unknown `schema_v` exports unchanged, a row inserted during the fake dump is absent from the export and the counts, and a failing dump leaves no manifest.
 
 ## 4. Store, restore check and command line
 
