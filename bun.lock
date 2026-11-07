@@ -20,7 +20,7 @@
     },
     "apps/admin": {
       "name": "admin",
-      "version": "0.2.0",
+      "version": "0.4.0",
       "dependencies": {
         "@ycmcuenca/cms-core": "workspace:*",
         "@ycmcuenca/cms-render": "workspace:*",
@@ -50,7 +50,7 @@
     },
     "apps/welcome": {
       "name": "welcome",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@ycmcuenca/cms-core": "workspace:*",
         "@ycmcuenca/cms-render": "workspace:*",
@@ -112,6 +112,7 @@
         "@ycmcuenca/cms-core": "workspace:*",
         "drizzle-orm": "0.45.4",
         "pg": "8.23.1",
+        "zod": "4.6.7",
       },
       "devDependencies": {
         "@types/node": "24.9.2",
