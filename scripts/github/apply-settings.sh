@@ -18,6 +18,10 @@
 #      CLOUDFLARE_ACCOUNT_ID variable)
 #   8. the repository-level CI database credential names reported as set or
 #      missing (NEON_CI_API_KEY secret, NEON_CI_PROJECT_ID variable)
+#   9. the `backups` environment: the same branch policy as `production`, and
+#      the backup credential names reported as set or missing (NEON_BACKUP_URL,
+#      R2_BACKUP_ACCESS_KEY_ID and R2_BACKUP_SECRET_ACCESS_KEY secrets,
+#      R2_BACKUP_ENDPOINT and R2_BACKUP_BUCKET variables)
 #
 # Usage:
 #   scripts/github/apply-settings.sh           apply drift (idempotent)
@@ -60,19 +64,20 @@ die() {
   exit 1
 }
 
-# handle_step <name> <drift-detail> <apply-function>
+# handle_step <name> <drift-detail> <apply-command> [argument...]
 # An empty detail means the step already matches. Otherwise the detail names
 # exactly what differs: shown (and counted as drift) under --check, applied
 # and reported as `updated` otherwise.
 handle_step() {
-  local name="$1" detail="$2" apply_fn="$3"
+  local name="$1" detail="$2"
+  shift 2
   if [ -z "$detail" ]; then
     printf '%s: unchanged\n' "$name"
   elif [ "$mode" = "check" ]; then
     printf '%s: drifted (%s)\n' "$name" "$detail"
     drift_found=1
   else
-    "$apply_fn"
+    "$@"
     printf '%s: updated (%s)\n' "$name" "$detail"
   fi
 }
@@ -301,16 +306,30 @@ handle_step "$RULESET_NAME ruleset" "$ruleset_detail" apply_ruleset
 # the migrator's database URL are scoped to it and only `main` may use them
 # (design D3 in
 # openspec/changes/archive/2026-10-18-edge-infrastructure/design.md; design D9
-# and D10 in openspec/changes/content-store/design.md). The environment is
-# upserted, never recreated, and its branch policies converge to exactly
-# `main`. A missing credential can only be reported by name - the script
-# cannot set the secret's value - so it counts as drift under --check and
-# stays a note otherwise (the owner sets it once).
+# and D10 in openspec/changes/content-store/design.md). Step 9 runs the same
+# functions for the `backups` environment. Each environment is upserted, never
+# recreated, and its branch policies converge to exactly `main`. A missing
+# credential can only be reported by name - the script cannot set the secret's
+# value - so it counts as drift under --check and stays a note otherwise (the
+# owner sets it once).
 
-ENVIRONMENT_NAME="production"
+# environment_branch_policies <name>: the environment's custom branch policies,
+# one `id<TAB>name` line each. Empty when it has none. These helpers run inside
+# command substitutions, where bash turns `set -e` off, so each failed read ends
+# the call explicitly.
+environment_branch_policies() {
+  local environment_name="$1" policies_json
+  policies_json="$(gh api "repos/$REPO/environments/$environment_name/deployment-branch-policies")" \
+    || die "could not read the branch policies of $environment_name"
+  printf '%s' "$policies_json" | jq -r '.branch_policies[]? | "\(.id)\t\(.name)"'
+}
 
+# apply_environment <name>: upserts the environment, then converges its custom
+# branch policies to exactly `main`. It reads the policies itself, so no state
+# is shared between environments.
 apply_environment() {
-  gh api --method PUT "repos/$REPO/environments/$ENVIRONMENT_NAME" --input - >/dev/null <<'JSON'
+  local environment_name="$1" policies_tsv main_policy_id policy_id policy_name
+  gh api --method PUT "repos/$REPO/environments/$environment_name" --input - >/dev/null <<'JSON'
 {
   "deployment_branch_policy": {
     "protected_branches": false,
@@ -318,84 +337,107 @@ apply_environment() {
   }
 }
 JSON
+  policies_tsv="$(environment_branch_policies "$environment_name")"
+  main_policy_id="$(printf '%s' "$policies_tsv" | awk -F'\t' '$2 == "main" { print $1; exit }')"
   if [ -z "$main_policy_id" ]; then
-    gh api --method POST "repos/$REPO/environments/$ENVIRONMENT_NAME/deployment-branch-policies" \
+    gh api --method POST "repos/$REPO/environments/$environment_name/deployment-branch-policies" \
       -f name=main -f type=branch >/dev/null
   fi
   while IFS=$'\t' read -r policy_id policy_name; do
     if [ -n "$policy_id" ] && [ "$policy_name" != "main" ]; then
-      gh api --method DELETE "repos/$REPO/environments/$ENVIRONMENT_NAME/deployment-branch-policies/$policy_id" >/dev/null
+      gh api --method DELETE "repos/$REPO/environments/$environment_name/deployment-branch-policies/$policy_id" >/dev/null
     fi
-  done <<< "$branch_policies_tsv"
+  done <<< "$policies_tsv"
 }
 
-environment_detail=""
-main_policy_id=""
-branch_policies_tsv=""
-# gh prints the 404's JSON body even though the call failed, so the absence
-# of the environment is a status check, never an empty response (step 3 uses
-# the same probe).
-environment_probe="$(gh api -i "repos/$REPO/environments/$ENVIRONMENT_NAME" 2>&1 || true)"
-environment_status="$(printf '%s\n' "$environment_probe" | awk '/^HTTP\// { print $2; exit }')"
-case "$environment_status" in
-  200)
-    environment_json="$(gh api "repos/$REPO/environments/$ENVIRONMENT_NAME")"
-    branch_policies_json="$(gh api "repos/$REPO/environments/$ENVIRONMENT_NAME/deployment-branch-policies")"
-    branch_policies_tsv="$(printf '%s' "$branch_policies_json" | jq -r '.branch_policies[]? | "\(.id)\t\(.name)"')"
-    main_policy_id="$(printf '%s' "$branch_policies_tsv" | awk -F'\t' '$2 == "main" { print $1; exit }')"
-    policy_names="$(printf '%s' "$branch_policies_tsv" | cut -f2 | paste -sd, -)"
-    if [ "$policy_names" != "main" ]; then
-      environment_detail="branch policies: ${policy_names:-none} -> main"
-    fi
-    policy_mode="$(printf '%s' "$environment_json" | jq -r '
-      .deployment_branch_policy as $policy |
-      if $policy == null then "all branches"
-      elif $policy.protected_branches == true then "protected branches"
-      elif $policy.custom_branch_policies == true then "custom"
-      else "none" end')"
-    if [ "$policy_mode" != "custom" ]; then
-      environment_detail="${environment_detail}${environment_detail:+; }branch policy mode: $policy_mode -> custom"
-    fi
-    ;;
-  404)
-    environment_detail="not present"
-    ;;
-  *)
-    die "environment check failed (HTTP '${environment_status:-no response}')" \
-      "only a 404 means the environment does not exist, so this is an error"
-    ;;
-esac
-handle_step "$ENVIRONMENT_NAME environment" "$environment_detail" apply_environment
+# environment_drift <name>: prints what differs from the committed environment,
+# or `not present` when it does not exist. Prints nothing when it matches.
+environment_drift() {
+  local environment_name="$1" probe status environment_json policies_tsv policy_names policy_mode detail=""
+  # gh prints the 404's JSON body even though the call failed, so the absence
+  # of the environment is a status check, never an empty response (step 3 uses
+  # the same probe).
+  probe="$(gh api -i "repos/$REPO/environments/$environment_name" 2>&1 || true)"
+  status="$(printf '%s\n' "$probe" | awk '/^HTTP\// { print $2; exit }')"
+  case "$status" in
+    200)
+      environment_json="$(gh api "repos/$REPO/environments/$environment_name")" \
+        || die "could not read the $environment_name environment"
+      policies_tsv="$(environment_branch_policies "$environment_name")" || exit 1
+      policy_names="$(printf '%s' "$policies_tsv" | cut -f2 | paste -sd, -)"
+      if [ "$policy_names" != "main" ]; then
+        detail="branch policies: ${policy_names:-none} -> main"
+      fi
+      policy_mode="$(printf '%s' "$environment_json" | jq -r '
+        .deployment_branch_policy as $policy |
+        if $policy == null then "all branches"
+        elif $policy.protected_branches == true then "protected branches"
+        elif $policy.custom_branch_policies == true then "custom"
+        else "none" end')"
+      if [ "$policy_mode" != "custom" ]; then
+        detail="${detail}${detail:+; }branch policy mode: $policy_mode -> custom"
+      fi
+      ;;
+    404)
+      detail="not present"
+      ;;
+    *)
+      die "environment check failed (HTTP '${status:-no response}')" \
+        "only a 404 means the environment does not exist, so this is an error"
+      ;;
+  esac
+  printf '%s' "$detail"
+}
 
-# Names only, never values: the API returns secret names and variable names
-# (with values), so naming a missing one cannot leak anything. Without the
-# environment, neither can exist.
-if [ "$environment_detail" = "not present" ]; then
-  environment_secret_names=""
-  environment_variable_names=""
-else
-  environment_secret_names="$(gh api "repos/$REPO/environments/$ENVIRONMENT_NAME/secrets" --jq '.secrets[].name')"
-  environment_variable_names="$(gh api "repos/$REPO/environments/$ENVIRONMENT_NAME/variables" --jq '.variables[].name')"
-fi
-credentials_detail=""
-if ! grep -qx 'CLOUDFLARE_API_TOKEN' <<< "$environment_secret_names"; then
-  credentials_detail="CLOUDFLARE_API_TOKEN (secret) not set"
-fi
-if ! grep -qx 'CLOUDFLARE_ACCOUNT_ID' <<< "$environment_variable_names"; then
-  credentials_detail="${credentials_detail}${credentials_detail:+; }CLOUDFLARE_ACCOUNT_ID (variable) not set"
-fi
-if ! grep -qx 'NEON_MIGRATOR_URL' <<< "$environment_secret_names"; then
-  credentials_detail="${credentials_detail}${credentials_detail:+; }NEON_MIGRATOR_URL (secret) not set"
-fi
-if [ -z "$credentials_detail" ]; then
-  printf '%s: unchanged\n' "$ENVIRONMENT_NAME credentials"
-elif [ "$mode" = "check" ]; then
-  printf '%s: drifted (%s)\n' "$ENVIRONMENT_NAME credentials" "$credentials_detail"
-  drift_found=1
-else
-  printf '%s: missing (%s); set them by hand (see README, "Deploying")\n' \
-    "$ENVIRONMENT_NAME credentials" "$credentials_detail"
-fi
+# environment_credentials <name> <drift-detail> <README-section> <kind:NAME>...
+# Reports the credential names the environment lacks, in the order given; kind
+# is `secret` or `variable`. Names only, never values: naming a missing one
+# cannot leak anything, and without the environment none can exist.
+environment_credentials() {
+  local environment_name="$1" environment_detail="$2" section="$3"
+  local secret_names="" variable_names="" missing="" entry kind credential_name names
+  shift 3
+  if [ "$environment_detail" != "not present" ]; then
+    secret_names="$(gh api "repos/$REPO/environments/$environment_name/secrets" --jq '.secrets[].name')"
+    variable_names="$(gh api "repos/$REPO/environments/$environment_name/variables" --jq '.variables[].name')"
+  fi
+  for entry in "$@"; do
+    kind="${entry%%:*}"
+    credential_name="${entry#*:}"
+    if [ "$kind" = "secret" ]; then
+      names="$secret_names"
+    else
+      names="$variable_names"
+    fi
+    if ! grep -qx "$credential_name" <<< "$names"; then
+      missing="${missing}${missing:+; }$credential_name ($kind) not set"
+    fi
+  done
+  if [ -z "$missing" ]; then
+    printf '%s: unchanged\n' "$environment_name credentials"
+  elif [ "$mode" = "check" ]; then
+    printf '%s: drifted (%s)\n' "$environment_name credentials" "$missing"
+    drift_found=1
+  else
+    printf '%s: missing (%s); set them by hand (see README, "%s")\n' \
+      "$environment_name credentials" "$missing" "$section"
+  fi
+}
+
+# manage_environment <name> <README-section> <kind:NAME>...: the step that the
+# `production` and `backups` environments share. Its state is all local, so one
+# environment never overwrites another's.
+manage_environment() {
+  local environment_name="$1" section="$2" environment_detail
+  shift 2
+  environment_detail="$(environment_drift "$environment_name")"
+  handle_step "$environment_name environment" "$environment_detail" \
+    apply_environment "$environment_name"
+  environment_credentials "$environment_name" "$environment_detail" "$section" "$@"
+}
+
+manage_environment production Deploying \
+  secret:CLOUDFLARE_API_TOKEN variable:CLOUDFLARE_ACCOUNT_ID secret:NEON_MIGRATOR_URL
 
 # --- 8. The CI database credentials -----------------------------------------
 # The `database` job in .github/workflows/ci.yml creates a branch of the
@@ -423,6 +465,16 @@ else
   printf '%s: missing (%s); set them by hand (see README)\n' \
     "ci database credentials" "$ci_credentials_detail"
 fi
+
+# --- 9. The `backups` environment -------------------------------------------
+# The backup and restore-drill workflows run in this environment, so the backup
+# credentials are scoped to it, and only `main` may use them (the
+# repository-governance spec, "Backups deployment environment"). As in step 7,
+# only names are read: the owner sets the values once.
+
+manage_environment backups "Backups (owner)" \
+  secret:NEON_BACKUP_URL secret:R2_BACKUP_ACCESS_KEY_ID secret:R2_BACKUP_SECRET_ACCESS_KEY \
+  variable:R2_BACKUP_ENDPOINT variable:R2_BACKUP_BUCKET
 
 # --- Result -----------------------------------------------------------------
 
