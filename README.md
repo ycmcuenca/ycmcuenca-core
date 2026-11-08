@@ -207,18 +207,27 @@ integration tests on it, and deletes it afterwards. A pull request from a fork
 cannot reach that project's key, so the `database` job refuses it instead of
 skipping it. CI deletes each branch when its job ends. If one is left behind,
 `neon branches list` shows it: delete any branch named `ci-*`, or wait for its
-expiry.
+expiry. The restore drill makes branches named `restore-drill-*` the same way,
+with a one-hour expiry. One left behind is safe to delete: it holds a copy of
+production data for the drill, and the drill deletes its branch whether or not
+the check passed. Delete it in the Neon console, or wait for its expiry.
 
 The credentials are not in the repository. Set them once:
 
-| Name                   | Kind     | Where                    |
-| ---------------------- | -------- | ------------------------ |
-| `NEON_MIGRATOR_URL`    | secret   | `production` environment |
-| `NEON_CI_API_KEY`      | secret   | repository               |
-| `NEON_CI_PROJECT_ID`   | variable | repository               |
-| `CLOUDFLARE_API_TOKEN` | secret   | `production` environment |
+| Name                          | Kind     | Where                    |
+| ----------------------------- | -------- | ------------------------ |
+| `NEON_MIGRATOR_URL`           | secret   | `production` environment |
+| `NEON_CI_API_KEY`             | secret   | repository               |
+| `NEON_CI_PROJECT_ID`          | variable | repository               |
+| `CLOUDFLARE_API_TOKEN`        | secret   | `production` environment |
+| `NEON_BACKUP_URL`             | secret   | `backups` environment    |
+| `R2_BACKUP_ACCESS_KEY_ID`     | secret   | `backups` environment    |
+| `R2_BACKUP_SECRET_ACCESS_KEY` | secret   | `backups` environment    |
+| `R2_BACKUP_ENDPOINT`          | variable | `backups` environment    |
+| `R2_BACKUP_BUCKET`            | variable | `backups` environment    |
 
-`scripts/github/apply-settings.sh --check` reports a missing one as drift.
+`scripts/github/apply-settings.sh --check` reports a missing one as drift. The
+backup names are set up in [Backups](#backups).
 
 The first production run, in order:
 
@@ -226,7 +235,8 @@ The first production run, in order:
    `DATABASE_URL=<owner unpooled URL> bun --no-env-file packages/db/scripts/migrate.ts`.
    `--no-env-file` stops Bun from loading a developer's `.env`, so the run
    cannot seed `cms_runtime` with a local password. Then set `cms_runtime`'s
-   login password once, in the Neon SQL editor.
+   login password once, in the Neon SQL editor. The same run creates `cms_backup`
+   with no login; [Backups](#backups) sets its password.
 2. Create the Hyperdrive configuration with the `cms_runtime` unpooled
    connection string and `--caching-disabled`, so a save is visible to the next
    read. The id is not a secret; commit it in `apps/admin/wrangler.jsonc` and
@@ -236,6 +246,101 @@ The first production run, in order:
 
 From then on the deploy applies the migrations and checks the privileges before
 it uploads `admin`.
+
+### Backups
+
+A nightly workflow copies the production database to private object storage.
+Each quarter, a drill restores the newest copy into a throwaway branch and
+checks it. Both are workflows, `backup.yml` and `restore-drill.yml`, and both
+run in the `backups` environment, which only `main` can reach.
+
+Each backup is one folder, `dumps/<UTC stamp>/`, in the bucket
+`ycmcuenca-core-backups` on Cloudflare R2. It holds `database.dump` (a
+`pg_dump` in custom format), `export.ndjson` (every table of `public`, one JSON
+row per line) and `manifest.json` (the row counts, and the size and SHA-256 of
+the other two files). The three files come from one snapshot, so they describe
+the same moment. The manifest is uploaded last: a folder without one is an
+interrupted upload, and no restore uses it. The bucket deletes a backup 30 days
+after it was made, and a lock keeps each object for 29 days, so a backup cannot
+be deleted early.
+
+The backup connects as `cms_backup`, the read-only role described in the
+[`packages/db` README](packages/db/README.md#roles). Its login has no password
+until the owner sets one. Set it once, in this order:
+
+1. Run `scripts/github/apply-settings.sh`. It creates the `backups` environment
+   and limits it to `main`.
+2. In the Neon SQL editor, run `ALTER ROLE cms_backup LOGIN PASSWORD '<password>';`
+   with a generated password of at least 32 characters, kept in a password
+   manager.
+3. Copy the **unpooled** connection string of `cms_backup` from the Neon console
+   into the `NEON_BACKUP_URL` secret: `gh secret set NEON_BACKUP_URL --env backups`.
+   The snapshot needs a direct connection, so a pooled string fails.
+4. Set the other values in the table above for the `backups` environment. The
+   access key id and the secret come from the bucket-scoped R2 token, and the
+   endpoint is the S3 endpoint of the account. Use `gh secret set --env backups`
+   for the two secrets and `gh variable set --env backups` for `R2_BACKUP_ENDPOINT`
+   and `R2_BACKUP_BUCKET`.
+5. Run `scripts/github/apply-settings.sh --check`. It reports no drift.
+
+**Running a backup or a drill by hand.** In **Actions**, open **backup** (or
+**restore-drill**), choose **Run workflow** and pick `main`. A backup run passes
+when its three files appear in one new `dumps/<stamp>/` folder. A drill run
+passes when its restored row counts match the manifest, and it makes and deletes
+its own `restore-drill-*` branch. No command prints a connection string or a
+storage credential.
+
+The commands behind the workflows are the `cms` script in the root
+`package.json`, run as `bun run cms <command> <path>`:
+
+| Command               | Needs                  | What it does                                                             |
+| --------------------- | ---------------------- | ------------------------------------------------------------------------ |
+| `export <file>`       | `DATABASE_URL`         | Writes every table of `public` as NDJSON, in one read-only transaction.  |
+| `backup <dir>`        | `DATABASE_URL`, Docker | Writes `database.dump`, `export.ndjson` and `manifest.json`.             |
+| `backup-upload <dir>` | R2 settings            | Uploads a backup under a new `dumps/<stamp>/`, manifest last.            |
+| `backup-fetch <dir>`  | R2 settings            | Downloads the newest complete backup. Fails if it is over 48 hours old.  |
+| `restore-check <dir>` | `DATABASE_URL`, Docker | Checks the hashes, restores into `DATABASE_URL` and compares row counts. |
+
+The R2 settings are `R2_BACKUP_ACCESS_KEY_ID`, `R2_BACKUP_SECRET_ACCESS_KEY`,
+`R2_BACKUP_ENDPOINT` and `R2_BACKUP_BUCKET`. `DATABASE_URL` for a backup is the
+unpooled `cms_backup` string. `restore-check` overwrites the database that
+`DATABASE_URL` names, so never point it at production.
+
+**Restoring after a real loss.** Restore into a new Neon branch, check it, and
+only then make it the default. A restore with `--clean` drops and recreates
+what it finds, so it must never run against the production branch.
+
+1. Create a branch in the production Neon project from the Neon console. Export
+   its **unpooled** owner connection string as `DATABASE_URL` in your shell, and
+   never write it to a file.
+2. Fetch the newest backup: `bun run cms backup-fetch .backup`, with the four R2
+   settings in the shell. It refuses a backup older than 48 hours.
+3. Restore and compare: `bun run cms restore-check .backup`. A file whose hash
+   differs stops the run before anything is restored. The restore uses
+   `--no-owner --no-privileges`, so the dump brings no owners and no grants.
+4. Grant the rights again. The dump has no grants, and the restore drops the
+   grants of each table it recreates, so `cms_runtime` cannot read the restored
+   tables until these two files run again, as the owner. They hold only `GRANT`
+   and `ALTER DEFAULT PRIVILEGES` statements, which are safe to run twice:
+
+   ```sh
+   docker compose run --rm -T --no-deps -e DATABASE_URL postgres sh -c 'exec psql --dbname="$DATABASE_URL" --set=ON_ERROR_STOP=1' < packages/db/migrations/0001_runtime-grants.sql
+   docker compose run --rm -T --no-deps -e DATABASE_URL postgres sh -c 'exec psql --dbname="$DATABASE_URL" --set=ON_ERROR_STOP=1' < packages/db/migrations/0003_backup-grants.sql
+   ```
+
+5. Check the roles with the migrator, the same command as the first production
+   run. It creates any role that is missing, applies pending migrations (none
+   should be pending after a restore) and checks the rights of `cms_runtime` and
+   `cms_backup`. A missing right fails it, and the output names it:
+
+   ```sh
+   DATABASE_URL=<new branch unpooled owner URL> bun --no-env-file packages/db/scripts/migrate.ts
+   ```
+
+6. When both steps pass, make the branch the project's default in the Neon
+   console. Then update `NEON_MIGRATOR_URL` and the `cms_runtime` Hyperdrive
+   configuration to the new branch's strings, as the first production run did.
+7. Delete the `.backup` folder. It holds production rows.
 
 ## Editing content
 

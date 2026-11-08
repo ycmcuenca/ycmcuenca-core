@@ -53,8 +53,8 @@ Check: `bash -n scripts/github/apply-settings.sh && bunx prettier --check README
 Depends: 5
 
 - [x] 6.1 Add a step to `scripts/github/apply-settings.sh`, modelled on the `production` step, that applies the `backups` environment limited to `main` and reports the secrets `NEON_BACKUP_URL`, `R2_BACKUP_ACCESS_KEY_ID` and `R2_BACKUP_SECRET_ACCESS_KEY` and the variables `R2_BACKUP_ENDPOINT` and `R2_BACKUP_BUCKET` by name. Share one function with the `production` step, because that step's globals would otherwise be overwritten.
-- [ ] 6.2 Document in `README.md`: the new credentials in the table, the commands from group 1, setting `cms_backup`'s password, running a backup and a drill by hand, how to restore into a Neon branch after a real loss, and that a leftover `restore-drill-*` branch is safe to delete. Add `cms_backup` to the Roles section of `packages/db/README.md`.
-- [ ] 6.3 Add to Recurring checks in `docs/ROADMAP.md`: monthly, confirm that the backup schedule is enabled and that backups older than 30 days have gone.
+- [x] 6.2 Document in `README.md`: the new credentials in the table, the commands from group 1, setting `cms_backup`'s password, running a backup and a drill by hand, how to restore into a Neon branch after a real loss, and that a leftover `restore-drill-*` branch is safe to delete. Add `cms_backup` to the Roles section of `packages/db/README.md`.
+- [x] 6.3 Add to Recurring checks in `docs/ROADMAP.md`: monthly, confirm that the backup schedule is enabled and that backups older than 30 days have gone.
 - [ ] 6.4 Add a comment in `apps/admin/wrangler.jsonc` saying that `admin`'s deploy also creates `cms_backup`, run `bun run gen` in `apps/admin`, and commit the comment with any generated change as `feat(admin): create the backup role on deploy`, so release-please proposes the release that runs migration `0003` (P14).
 
 ## 7. First production backup (manual)
