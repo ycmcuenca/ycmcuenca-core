@@ -1,0 +1,92 @@
+# Quarterly restore drill: restores the newest complete backup into a throwaway
+# branch of the CI database project, checks the file hashes and the row counts
+# against the manifest, and deletes the branch whether or not the check passed
+# (design D7, D11 in openspec/changes/data-backups/design.md).
+name: restore-drill
+
+on:
+  schedule:
+    # 19:41 UTC on the third day of January, April, July and October (D11).
+    - cron: "41 19 3 1,4,7,10 *"
+  workflow_dispatch: {}
+
+# Runs queue rather than cancel, so one drill never deletes another's branch
+# halfway through a restore.
+concurrency:
+  group: restore-drill
+  cancel-in-progress: false
+
+# No token permissions by default; the job below grants only what it needs.
+permissions: {}
+
+# `bun install` runs the root `prepare` script in CI; no hook may ever execute
+# itself (ci.yml, design D3).
+env:
+  LEFTHOOK: "0"
+
+jobs:
+  restore-drill:
+    name: restore drill
+    runs-on: ubuntu-24.04 # Pinned runner image, never `-latest` (A8).
+    # The backup credentials and the CI project key live in this environment,
+    # which only `main` can reach.
+    environment: backups
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # Later steps cannot reuse the token.
+      # No version input: setup-bun reads `packageManager` from package.json.
+      # `no-cache` keeps this job from caching anything, as `deploy.yml` does.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          no-cache: "true"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version # One source of truth.
+      - name: install
+        run: bun install --frozen-lockfile
+      # Fails before any branch exists when the bucket is empty or the newest
+      # backup is more than 48 hours old, and the hashes are checked later, in
+      # the restore step.
+      - name: Fetch the newest complete backup
+        env:
+          R2_BACKUP_ACCESS_KEY_ID: ${{ secrets.R2_BACKUP_ACCESS_KEY_ID }}
+          R2_BACKUP_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUP_SECRET_ACCESS_KEY }}
+          R2_BACKUP_ENDPOINT: ${{ vars.R2_BACKUP_ENDPOINT }}
+          R2_BACKUP_BUCKET: ${{ vars.R2_BACKUP_BUCKET }}
+        run: bun run cms backup-fetch .backup
+      # A branch whose delete step fails anyway is removed by Neon after this
+      # timestamp, so a failed cleanup cannot leave a compute running for long.
+      - name: Set the branch expiry
+        id: expiry
+        run: echo "expires_at=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      # A name per attempt, so a re-run never reuses a branch a previous attempt
+      # left behind.
+      - name: Create the drill branch
+        id: branch
+        uses: neondatabase/create-branch-action@fb620d43d4c565abaf088b848a4e28e5c4ea4d9c # v6
+        with:
+          project_id: ${{ vars.NEON_CI_PROJECT_ID }}
+          api_key: ${{ secrets.NEON_CI_API_KEY }}
+          branch_name: restore-drill-${{ github.run_id }}-${{ github.run_attempt }}
+          expires_at: ${{ steps.expiry.outputs.expires_at }}
+      # The restore overwrites the drill branch's own database, which is safe:
+      # the branch exists only for this run (design D7).
+      - name: Restore the backup and compare the counts
+        env:
+          DATABASE_URL: ${{ steps.branch.outputs.db_url }}
+          POSTGRES_PASSWORD: not-used
+        run: bun run cms restore-check .backup
+      # `always()` deletes the branch after a failed restore or check too, which
+      # is the point. The `outcome` guard skips the step when no branch was ever
+      # created, for example after a failed fetch.
+      - name: Delete the drill branch
+        if: always() && steps.branch.outcome == 'success'
+        uses: neondatabase/delete-branch-action@4468d825d5a88ef4012f1705a82f02ec3072f776 # v3
+        with:
+          project_id: ${{ vars.NEON_CI_PROJECT_ID }}
+          api_key: ${{ secrets.NEON_CI_API_KEY }}
+          branch: restore-drill-${{ github.run_id }}-${{ github.run_attempt }}
