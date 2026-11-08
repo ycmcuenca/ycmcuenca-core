@@ -22,6 +22,7 @@
     "dev": "turbo run dev",
     "db:up": "docker compose up -d --wait postgres",
     "db:prepare": "bun packages/db/scripts/prepare.ts",
+    "cms": "bun --no-env-file packages/db/scripts/cms.ts",
     "prepare": "lefthook install"
   },
   "devDependencies": {
