@@ -96,7 +96,7 @@ async function exportSnapshot(client: Client): Promise<string> {
 }
 
 /** Streams the export to disk, one NDJSON line at a time (design D9). */
-async function writeExport(client: Client, path: string): Promise<void> {
+export async function writeExport(client: Client, path: string): Promise<void> {
   const file = await open(path, "w");
   try {
     await exportTables(client, async (line) => {
@@ -108,7 +108,9 @@ async function writeExport(client: Client, path: string): Promise<void> {
 }
 
 /** Counts every table of every counted schema inside the snapshot. */
-async function countTables(client: Client): Promise<BackupManifest["counts"]> {
+export async function countTables(
+  client: Client,
+): Promise<BackupManifest["counts"]> {
   return {
     public: await countSchema(client, "public"),
     drizzle: await countSchema(client, "drizzle"),

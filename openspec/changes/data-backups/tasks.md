@@ -33,10 +33,10 @@ Depends: 2
 Check: `bun run --cwd packages/db test src/backup-selection.test.ts src/cms-cli.test.ts && bun run --cwd packages/db check`
 Depends: 3
 
-- [ ] 4.1 Add `packages/db/src/backup-store.ts` (the `BackupStore` port in design D5) and `packages/db/src/backup-selection.ts` (`backupKeys`, `newestComplete`, `assertFresh`). Cover the manifest rule, the 48-hour limit and the empty bucket in `packages/db/src/backup-selection.test.ts`, using a fake store.
-- [ ] 4.2 Add `packages/db/scripts/r2-backup-store.ts` implementing `BackupStore` on `Bun.S3Client`, as the only file that imports `bun`. Add `@types/bun` at the exact version matching `packageManager`, and `"bun"` to `types` in `packages/db/tsconfig.json`.
-- [ ] 4.3 Add `packages/db/scripts/restore-check.ts` (`restoreCheck`): confirm the hashes, restore, count and compare, failing before the restore on a bad hash.
-- [ ] 4.4 Add `packages/db/scripts/cms.ts`, dispatching the subcommands in design D10, with `requireEnvironment` from `packages/db/scripts/main.ts`, and the root `package.json` script `cms`. Keep argument parsing in `packages/db/src/cms-cli.ts`, covered by `packages/db/src/cms-cli.test.ts` (unknown command, missing path).
+- [x] 4.1 Add `packages/db/src/backup-store.ts` (the `BackupStore` port in design D5) and `packages/db/src/backup-selection.ts` (`backupKeys`, `newestComplete`, `assertFresh`). Cover the manifest rule, the 48-hour limit and the empty bucket in `packages/db/src/backup-selection.test.ts`, using a fake store.
+- [x] 4.2 Add `packages/db/scripts/r2-backup-store.ts` implementing `BackupStore` on `Bun.S3Client`, as the only file that imports `bun`. Add `@types/bun` at the exact version matching `packageManager`, and `"bun"` to `types` in `packages/db/tsconfig.json`.
+- [x] 4.3 Add `packages/db/scripts/restore-check.ts` (`restoreCheck`): confirm the hashes, restore, count and compare, failing before the restore on a bad hash.
+- [x] 4.4 Add `packages/db/scripts/cms.ts`, dispatching the subcommands in design D10, with `requireEnvironment` from `packages/db/scripts/main.ts`, and the root `package.json` script `cms`. Keep argument parsing in `packages/db/src/cms-cli.ts`, covered by `packages/db/src/cms-cli.test.ts` (unknown command, missing path).
 
 ## 5. Workflows
 
