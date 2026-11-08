@@ -232,6 +232,10 @@ the metrics dashboard and versioned internal packages.
 
 - **Monthly:** compare usage in the Cloudflare dashboard with the Free limits
   (P3). Any limit at 70% or more for 3 days triggers the Workers Paid review.
+  Confirm also that the nightly `backup` workflow is still scheduled and that
+  its last run passed: GitHub disables schedules after 60 days without
+  repository activity. Confirm that no `dumps/` folder older than 30 days remains
+  in the `ycmcuenca-core-backups` bucket.
 - **Quarterly:** run the backup restore drill (I8).
 - **Quarterly:** open every external link in
   [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) by hand, replace dead ones and update
