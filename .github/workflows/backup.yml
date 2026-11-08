@@ -1,0 +1,67 @@
+# Nightly backup of the CMS database: a dump, an export and a manifest, uploaded
+# under one stamped folder in private object storage (design D3, D5, D11 in
+# openspec/changes/data-backups/design.md). Only `main` can reach the `backups`
+# environment, so a run from any other branch never reads a credential.
+name: backup
+
+on:
+  schedule:
+    # 18:17 UTC: the small hours in the database's region, away from the top of
+    # the hour, when scheduled runs bunch up (D11).
+    - cron: "17 18 * * *"
+  workflow_dispatch: {}
+
+# Runs queue rather than cancel: a run stopped midway would leave an upload
+# with no manifest, and the owner would have to start over by hand.
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+# No token permissions by default; the job below grants only what it needs.
+permissions: {}
+
+# `bun install` runs the root `prepare` script in CI; no hook may ever execute
+# itself (ci.yml, design D3).
+env:
+  LEFTHOOK: "0"
+
+jobs:
+  backup:
+    name: backup
+    runs-on: ubuntu-24.04 # Pinned runner image, never `-latest` (A8).
+    # The backup credentials live in this environment (repository-governance
+    # spec, "Backups deployment environment").
+    environment: backups
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # Later steps cannot reuse the token.
+      # No version input: setup-bun reads `packageManager` from package.json.
+      # `no-cache` keeps this job from caching anything, as `deploy.yml` does.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          no-cache: "true"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version # One source of truth.
+      - name: install
+        run: bun install --frozen-lockfile
+      # The URL is the unpooled string of `cms_backup`: the snapshot needs a
+      # direct connection (design D3). `POSTGRES_PASSWORD` only satisfies the
+      # required variable in `compose.yaml`; no server starts (design D4).
+      - name: Write the dump, the export and the manifest
+        env:
+          DATABASE_URL: ${{ secrets.NEON_BACKUP_URL }}
+          POSTGRES_PASSWORD: not-used
+        run: bun run cms backup .backup
+      # The storage credentials reach only the step that uploads.
+      - name: Upload the backup
+        env:
+          R2_BACKUP_ACCESS_KEY_ID: ${{ secrets.R2_BACKUP_ACCESS_KEY_ID }}
+          R2_BACKUP_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUP_SECRET_ACCESS_KEY }}
+          R2_BACKUP_ENDPOINT: ${{ vars.R2_BACKUP_ENDPOINT }}
+          R2_BACKUP_BUCKET: ${{ vars.R2_BACKUP_BUCKET }}
+        run: bun run cms backup-upload .backup
