@@ -35,7 +35,7 @@
     "@ycmcuenca/eslint-config": "workspace:*",
     "@ycmcuenca/tsconfig": "workspace:*",
     "svelte": "5.57.2",
-    "svelte-check": "4.7.7",
+    "svelte-check": "4.7.9",
     "typescript": "6.0.3",
     "vite": "8.3.4",
     "vitest": "4.1.12",
