@@ -11,5 +11,6 @@ export default [
   // The owner's personal CV lives here during a job search and is kept out of
   // this public repository (see .gitignore). It is not project content, so its
   // own Markdown style must not fail the repository's lint.
-  globalIgnores(["cv_resume/**"]),
+  // `.ua/` is local tool state, also git-ignored.
+  globalIgnores(["cv_resume/**", ".ua/**"]),
 ];
