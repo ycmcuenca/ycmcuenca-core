@@ -37,3 +37,7 @@ vite.config.ts.timestamp-*
 # Local tooling state (code indexes and similar; machine-specific, never committed)
 .codegraph/
 .ua/
+
+# Downloaded backups (the README restore procedure writes a full production
+# dump here, and this repository is public)
+.backup/
