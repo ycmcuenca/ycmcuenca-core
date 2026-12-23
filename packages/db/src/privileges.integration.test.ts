@@ -143,6 +143,16 @@ describe("the backup role's rights", () => {
     });
   });
 
+  it("cannot log in until the owner sets a password", async () => {
+    await withMigratorClient(async (client) => {
+      const { rows } = await client.query(
+        "SELECT rolcanlogin FROM pg_roles WHERE rolname = $1",
+        [backupRole],
+      );
+      expect(rows).toEqual([{ rolcanlogin: false }]);
+    });
+  });
+
   it("refuses to write or to create a table", async () => {
     const insertError = await asBackupRole((db) =>
       db.execute(
