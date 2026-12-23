@@ -30,6 +30,9 @@
   // The database connection (design D5). The id is a public identifier, not a
   // secret: it is useless without the account's credentials. The connection
   // string lives only in that configuration, never here.
+  // Deploying `admin` first runs the migrations, which also create the
+  // read-only `cms_backup` role the backups sign in as (design D1 in
+  // openspec/changes/data-backups/design.md).
   "hyperdrive": [
     { "binding": "HYPERDRIVE", "id": "746de69576294fbcbc1f6916eaab3c22" },
   ],
