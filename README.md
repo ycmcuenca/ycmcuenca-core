@@ -315,6 +315,13 @@ what it finds, so it must never run against the production branch.
    never write it to a file.
 2. Fetch the newest backup: `bun run cms backup-fetch .backup`, with the four R2
    settings in the shell. It refuses a backup older than 48 hours.
+
+   To use an older backup, for example when you notice a bad edit days later,
+   do not run `backup-fetch`. In the Cloudflare dashboard, open the bucket and
+   the `dumps/<stamp>/` folder you want. Download its three files into
+   `.backup` and keep their names (`database.dump`, `export.ndjson` and
+   `manifest.json`). Then go on with step 3, which does not check the age.
+
 3. Restore and compare: `bun run cms restore-check .backup`. A file whose hash
    differs stops the run before anything is restored. The restore uses
    `--no-owner --no-privileges`, so the dump brings no owners and no grants.
@@ -340,6 +347,12 @@ what it finds, so it must never run against the production branch.
 6. When both steps pass, make the branch the project's default in the Neon
    console. Then update `NEON_MIGRATOR_URL` and the `cms_runtime` Hyperdrive
    configuration to the new branch's strings, as the first production run did.
+   Also set `NEON_BACKUP_URL` in the `backups` environment to the new branch's
+   **unpooled** `cms_backup` string. If you skip this, the nightly backup keeps
+   passing while it copies the old branch. A new branch has the same role
+   passwords as its parent, unless the parent is a
+   [protected branch](https://neon.com/docs/guides/protected-branches), which
+   gives it new ones ([Neon: branches](https://neon.com/docs/manage/branches)).
 7. Delete the `.backup` folder. It holds production rows.
 
 ## Editing content

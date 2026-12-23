@@ -155,7 +155,7 @@ The backup runs at `17 18 * * *` (18:17 UTC, the small hours in the Neon project
 
 ## Risks / Trade-offs
 
-- \[GitHub disables schedules after 60 days without repository activity\] → The drill's 48-hour check catches it each quarter, and the monthly recurring check in the roadmap catches it sooner.
+- \[GitHub disables schedules after 60 days without repository activity\] → The monthly recurring check in the roadmap catches it. The drill cannot, because its schedule is in the same repository and is disabled too. While schedules are active, the drill's 48-hour check still catches a backup that fails or stops.
 - \[A stolen R2 key can read every dump\] → The key is limited to `main` jobs through the environment. Encryption was considered and rejected, because the drill would need the private key in Actions too.
 - \[The lock and the lifecycle rule might interact in a way the docs do not state\] → The 29-day lock ends before the 30-day expiry. The monthly check confirms that old backups do expire.
 - \[A nightly failure until the owner finishes setup\] → The workflow merges before the role has a password. The final owner tasks follow straight after the release.
