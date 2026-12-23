@@ -146,11 +146,11 @@ The changes are built in this order: `data-backups`, then `contact-inbox`, then
 `media-uploads`. The last two are still candidates, so their names may change
 until each one is proposed.
 
-| Change          | Status   | What it delivers                                                                                                                   |
-| --------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `data-backups`  | proposed | `cms export` (I5) and the nightly backup job to private R2 with a restore drill (I8).                                              |
-| `contact-inbox` | planned  | The contact form into the CMS inbox, with Turnstile and rate limiting (I1).                                                        |
-| `media-uploads` | planned  | Single-part uploads to R2 through the three-step protocol (M3), derivatives from the Images binding (M4), BlurHash in the browser. |
+| Change          | Status      | What it delivers                                                                                                                   |
+| --------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `data-backups`  | in progress | `cms export` (I5) and the nightly backup job to private R2 with a restore drill (I8).                                              |
+| `contact-inbox` | planned     | The contact form into the CMS inbox, with Turnstile and rate limiting (I1).                                                        |
+| `media-uploads` | planned     | Single-part uploads to R2 through the three-step protocol (M3), derivatives from the Images binding (M4), BlurHash in the browser. |
 
 **Exit criteria:** an uploaded image is served at its three widths; a contact
 message appears in the inbox and spam is rejected; a backup restores into a
