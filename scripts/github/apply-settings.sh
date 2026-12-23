@@ -472,7 +472,7 @@ fi
 # repository-governance spec, "Backups deployment environment"). As in step 7,
 # only names are read: the owner sets the values once.
 
-manage_environment backups "Backups (owner)" \
+manage_environment backups "Backups" \
   secret:NEON_BACKUP_URL secret:R2_BACKUP_ACCESS_KEY_ID secret:R2_BACKUP_SECRET_ACCESS_KEY \
   variable:R2_BACKUP_ENDPOINT variable:R2_BACKUP_BUCKET
 
