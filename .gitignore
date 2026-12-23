@@ -17,6 +17,7 @@ test-results/
 .dev.vars*
 .env
 .env.*
+*.env
 !.env.example
 # Throwaway Access key pair written by the admin e2e fixture (test material,
 # but still key material: never committed)
@@ -35,3 +36,4 @@ vite.config.ts.timestamp-*
 
 # Local tooling state (code indexes and similar; machine-specific, never committed)
 .codegraph/
+.ua/
