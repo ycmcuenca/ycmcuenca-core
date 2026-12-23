@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.0](https://github.com/ycmcuenca/ycmcuenca-core/compare/welcome-v0.2.0...welcome-v0.3.0) (2026-12-23)
+
+
+### Features
+
+* **welcome:** cache public pages and tag them for purging ([3d81477](https://github.com/ycmcuenca/ycmcuenca-core/commit/3d814774f14eeee6c7f1b53a95183360cb403738))
+* **welcome:** route the site through a cache-enabled worker entry ([c60aba5](https://github.com/ycmcuenca/ycmcuenca-core/commit/c60aba576e498b93c7ca5e720f7f0d4079b39560))
+
+
+### Bug Fixes
+
+* **deps:** update dependency @sveltejs/adapter-cloudflare to v8.0.2 [security] ([6f4fe70](https://github.com/ycmcuenca/ycmcuenca-core/commit/6f4fe7010e7d47409d977b832c636fe191631f28))
+* **deps:** update dependency @sveltejs/kit to v3.1.1 [security] ([e8e06ef](https://github.com/ycmcuenca/ycmcuenca-core/commit/e8e06efe2b021ffed5725c742552187125744863))
+* **deps:** update dependency vite to v8.3.7 [security] ([1489b89](https://github.com/ycmcuenca/ycmcuenca-core/commit/1489b8927197d25e05d33be1346077479fa61cc2))
+
 ## [0.2.0](https://github.com/ycmcuenca/ycmcuenca-core/compare/welcome-v0.1.0...welcome-v0.2.0) (2026-11-06)
 
 

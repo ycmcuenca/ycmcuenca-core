@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.0](https://github.com/ycmcuenca/ycmcuenca-core/compare/admin-v0.4.0...admin-v0.5.0) (2026-12-23)
+
+
+### Features
+
+* **admin:** create the backup role on deploy ([5aff704](https://github.com/ycmcuenca/ycmcuenca-core/commit/5aff70441104fd3bfbb364a64b5f1b0e0f6c9748))
+* **admin:** purge the edge cache through the WELCOME binding ([f3c3115](https://github.com/ycmcuenca/ycmcuenca-core/commit/f3c3115097401efb06ca4e956cd6d16546bb8a7e))
+
+
+### Bug Fixes
+
+* **deps:** update dependency @sveltejs/adapter-cloudflare to v8.0.2 [security] ([6f4fe70](https://github.com/ycmcuenca/ycmcuenca-core/commit/6f4fe7010e7d47409d977b832c636fe191631f28))
+* **deps:** update dependency @sveltejs/kit to v3.1.1 [security] ([e8e06ef](https://github.com/ycmcuenca/ycmcuenca-core/commit/e8e06efe2b021ffed5725c742552187125744863))
+* **deps:** update dependency vite to v8.3.7 [security] ([1489b89](https://github.com/ycmcuenca/ycmcuenca-core/commit/1489b8927197d25e05d33be1346077479fa61cc2))
+
 ## [0.4.0](https://github.com/ycmcuenca/ycmcuenca-core/compare/admin-v0.3.0...admin-v0.4.0) (2026-11-06)
 
 
