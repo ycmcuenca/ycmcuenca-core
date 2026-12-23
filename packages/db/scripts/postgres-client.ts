@@ -1,27 +1,32 @@
-// The Postgres client commands (design D4): `pg_dump`, `pg_restore` and
-// `psql` run in the `postgres` service from `compose.yaml`, so the client
-// always matches the server version in use. The connection string travels in
-// the child's environment, never on a command line, and no error prints it.
+// The Postgres client commands (design D4): `pg_dump` and `pg_restore` run in
+// the `postgres` service from `compose.yaml`, so the client always matches the
+// server version in use. The connection string travels in the child's
+// environment, its password apart from it, and no error prints either one or
+// any row data.
 import { spawn } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
+import { sanitizeDiagnostics } from "../src/client-diagnostics.ts";
+import { splitPassword } from "../src/postgres-connection.ts";
 
 /**
  * The start of every command: a one-off container from the pinned `postgres`
- * image, with `DATABASE_URL` forwarded from this process (design D4).
+ * image, with the named variables forwarded from the child's environment
+ * (design D4).
  */
-const composeRun = [
-  "compose",
-  "run",
-  "--rm",
-  "-T",
-  "--no-deps",
-  "-e",
-  "DATABASE_URL",
-  "postgres",
-  "sh",
-  "-c",
-];
+function composeRun(variables: readonly string[]): string[] {
+  return [
+    "compose",
+    "run",
+    "--rm",
+    "-T",
+    "--no-deps",
+    ...variables.flatMap((name) => ["-e", name]),
+    "postgres",
+    "sh",
+    "-c",
+  ];
+}
 
 /** Where a container command's standard streams go. */
 interface ContainerStreams {
@@ -29,8 +34,6 @@ interface ContainerStreams {
   readonly stdoutPath?: string;
   /** A file piped to the child's stdin. */
   readonly stdinPath?: string;
-  /** Text written to the child's stdin when no file is piped. */
-  readonly input?: string;
 }
 
 /**
@@ -58,49 +61,46 @@ export async function runRestore(path: string): Promise<void> {
   );
 }
 
-/** Runs SQL through `psql`, returning its output (used for CI's second database). */
-export async function runPsql(sql: string): Promise<string> {
-  return runContainer(
-    "psql",
-    'exec psql --dbname="$DATABASE_URL" --set=ON_ERROR_STOP=1',
-    { input: sql },
-  );
-}
-
 /**
- * Runs `command` in the pinned `postgres` container and returns its stdout. A
- * failure names `step` and carries the child's diagnostics with the connection
- * string removed, so a log line never holds a password.
+ * Runs `command` in the pinned `postgres` container. A failure names `step` and
+ * carries the child's diagnostics, sanitized for a public log.
  */
 async function runContainer(
   step: string,
   command: string,
-  streams: ContainerStreams = {},
-): Promise<string> {
-  const child = spawn("docker", [...composeRun, command], {
+  streams: ContainerStreams,
+): Promise<void> {
+  const url = process.env.DATABASE_URL ?? "";
+  const { connectionString, password } = splitPassword(url);
+  const variables =
+    password === undefined ? ["DATABASE_URL"] : ["DATABASE_URL", "PGPASSWORD"];
+  const child = spawn("docker", [...composeRun(variables), command], {
     stdio: ["pipe", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      DATABASE_URL: connectionString,
+      PGPASSWORD: password,
+    },
   });
 
-  const output: Buffer[] = [];
-  if (streams.stdoutPath === undefined) {
-    child.stdout.on("data", (chunk: Buffer) => {
-      output.push(chunk);
-    });
-  }
   let diagnostics = "";
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk: string) => {
     diagnostics += chunk;
   });
 
-  const stdoutDone =
-    streams.stdoutPath === undefined
-      ? Promise.resolve()
-      : pipeline(child.stdout, createWriteStream(streams.stdoutPath));
-  const stdinDone =
-    streams.stdinPath === undefined
-      ? Promise.resolve(child.stdin.end(streams.input ?? ""))
-      : pipeline(createReadStream(streams.stdinPath), child.stdin);
+  let stdoutDone: Promise<void> = Promise.resolve();
+  if (streams.stdoutPath === undefined) {
+    child.stdout.resume();
+  } else {
+    stdoutDone = pipeline(child.stdout, createWriteStream(streams.stdoutPath));
+  }
+  let stdinDone: Promise<void> = Promise.resolve();
+  if (streams.stdinPath === undefined) {
+    child.stdin.end();
+  } else {
+    stdinDone = pipeline(createReadStream(streams.stdinPath), child.stdin);
+  }
   const exitDone = new Promise<number>((resolve, reject) => {
     child.once("error", reject);
     child.once("close", (code) => {
@@ -108,49 +108,43 @@ async function runContainer(
     });
   });
 
-  let exitCode: number;
-  try {
-    [exitCode] = await Promise.all([exitDone, stdoutDone, stdinDone]);
-  } catch (error) {
-    throw stepFailure(step, `${describe(error)}\n${diagnostics}`);
+  // Every outcome is awaited: a child that stops reading early breaks the input
+  // pipe before it has exited and before its diagnostics have arrived.
+  const [exit, ...transfers] = await Promise.allSettled([
+    exitDone,
+    stdoutDone,
+    stdinDone,
+  ]);
+  const errors = [exit, ...transfers]
+    .filter((outcome) => outcome.status === "rejected")
+    .map((outcome) => outcome.reason as unknown);
+  const exitedCleanly = exit.status === "fulfilled" && exit.value === 0;
+  if (exitedCleanly && errors.length === 0) {
+    return;
   }
-  if (exitCode !== 0) {
-    throw stepFailure(step, diagnostics);
-  }
-  return Buffer.concat(output).toString("utf8");
+  // After a failed exit a broken pipe is only a symptom, so it is left out.
+  const causes = exitedCleanly
+    ? errors
+    : errors.filter((error) => !isBrokenPipe(error));
+  throw stepFailure(
+    step,
+    [...causes.map(describe), diagnostics].join("\n"),
+    url,
+  );
 }
 
-function stepFailure(step: string, detail: string): Error {
-  const clean = redacted(detail).trim();
+function stepFailure(
+  step: string,
+  detail: string,
+  connectionString: string,
+): Error {
+  const clean = sanitizeDiagnostics(detail, connectionString).trim();
   const suffix = clean === "" ? "" : `: ${clean}`;
   return new Error(`${step} failed${suffix}`);
 }
 
-/** Removes the connection string and its password from any text. */
-function redacted(text: string): string {
-  const url = process.env.DATABASE_URL;
-  let clean = text;
-  if (url !== undefined && url !== "") {
-    clean = clean.split(url).join("[redacted]");
-    for (const password of passwordsOf(url)) {
-      clean = clean.split(password).join("[redacted]");
-    }
-  }
-  return clean.replace(/postgres(?:ql)?:\/\/[^\s'"]+/g, "[redacted]");
-}
-
-/** The password a URL carries, both as written and decoded. */
-function passwordsOf(url: string): string[] {
-  try {
-    const password = new URL(url).password;
-    if (password === "") {
-      return [];
-    }
-    const decoded = decodeURIComponent(password);
-    return decoded === password ? [password] : [password, decoded];
-  } catch {
-    return [];
-  }
+function isBrokenPipe(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === "EPIPE";
 }
 
 function describe(error: unknown): string {
