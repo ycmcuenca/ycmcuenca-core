@@ -16,16 +16,16 @@
     "lint": "eslint ."
   },
   "peerDependencies": {
-    "svelte": "5.57.2"
+    "svelte": "5.64.0"
   },
   "dependencies": {
     "@ycmcuenca/cms-core": "workspace:*"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
     "@ycmcuenca/eslint-config": "workspace:*",
     "@ycmcuenca/tsconfig": "workspace:*",
-    "svelte": "5.57.2",
+    "svelte": "5.64.0",
     "svelte-check": "4.7.7",
     "typescript": "6.0.3",
     "vitest": "4.1.12"
