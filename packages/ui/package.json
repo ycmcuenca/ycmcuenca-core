@@ -18,7 +18,7 @@
     "lint": "eslint ."
   },
   "peerDependencies": {
-    "svelte": "5.57.2"
+    "svelte": "5.64.0"
   },
   "dependencies": {
     "bits-ui": "2.20.6",
@@ -31,7 +31,7 @@
   "devDependencies": {
     "@ycmcuenca/eslint-config": "workspace:*",
     "@ycmcuenca/tsconfig": "workspace:*",
-    "svelte": "5.57.2",
+    "svelte": "5.64.0",
     "svelte-check": "4.7.7",
     "typescript": "6.0.3"
   }
